@@ -363,10 +363,11 @@
               <button class="dash-period-btn" data-period="week" id="dash-period-week">Esta Semana</button>
               <button class="dash-period-btn" data-period="month" id="dash-period-month">Este Mês</button>
             </div>
-            <button id="btn-export-report" class="btn btn-secondary btn-sm">📄 Exportar Relatório (Word)</button>
+            <button id="btn-export-pdf" class="btn btn-secondary btn-sm">PDF / Imprimir</button><button id="btn-export-excel" class="btn btn-secondary btn-sm">Excel completo</button><button id="btn-export-report" class="btn btn-secondary btn-sm">📊 Gerar resumo</button>
           </div>
         </div>
 
+<section id="executive-report" class="executive-report" aria-live="polite" hidden></section>
         <!-- KPI Cards (4 Cards) -->
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-bottom: 1.5rem;">
           <div class="card" style="border-left: 4px solid var(--color-primary);">

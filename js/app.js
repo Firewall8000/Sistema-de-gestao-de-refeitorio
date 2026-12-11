@@ -441,7 +441,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
   if (btnExportReport) {
     btnExportReport.addEventListener('click', () => {
-      window.dashboardController.exportWordReport();
+      window.dashboardController.showExecutiveReport();
     });
   }
 
@@ -952,3 +952,6 @@ window.showConfirmModal = showConfirmModal;
 window.showAlertModal = showAlertModal;
 window.showLoadingModal = showLoadingModal;
 window.hideLoadingModal = hideLoadingModal;
+
+document.getElementById('btn-export-pdf')?.addEventListener('click', () => window.dashboardController.exportExecutivePDF());
+document.getElementById('btn-export-excel')?.addEventListener('click', () => window.dashboardController.exportExecutiveExcel());

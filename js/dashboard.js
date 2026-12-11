@@ -94,6 +94,9 @@ class DashboardController {
 
   setCurrentPeriod(period) {
     this.currentPeriod = period;
+    this.executiveReport = null;
+    const summaryPanel = document.getElementById('executive-report');
+    if (summaryPanel) summaryPanel.hidden = true;
     
     document.querySelectorAll('.dash-period-btn').forEach(btn => {
       btn.classList.toggle('active', btn.getAttribute('data-period') === period);
@@ -875,8 +878,7 @@ class DashboardController {
     }
   }
 
-  async exportWordReport() {
-    const logoDataUrl = await this._getLogoBase64();
+  async collectExecutiveReport() {
     const period = this.currentPeriod || 'today';
     const { start, end, label, slug } = this._localPeriodRange(period);
     const esc = (v) => this._esc(v);
@@ -955,142 +957,104 @@ class DashboardController {
     const externalCount = externalFromLogs + externalFromJust;
     const adesao = presentRows.length > 0 ? (servedCount / presentRows.length) * 100 : 0;
 
-    // 4. Linhas da tabela nominal
-    const tdBase = 'border: 1px solid #cbd5e1; padding: 5px 7px; font-size: 9.5pt;';
-    const rowsHtml = presentRows.map(r => {
-      const c = this._classifyArrival(r.entryTime);
-      const status = r.meal ? (r.meal.meal_status || r.meal.mealStatus) : null;
-      const absentRef = isAbsentMealRecord(r.meal);
+    const groups = new Map();
+    activeStudents.forEach(st => {
+      const key = `${st.grade} — ${st.turma}`;
+      if (!groups.has(key)) groups.set(key, { turma: key, students: 0, ids: new Set(), entries: 0, meals: 0 });
+      groups.get(key).students++;
+    });
+    presentRows.forEach(r => { const g = groups.get(`${r.student.grade} — ${r.student.turma}`); g.ids.add(r.student.id); g.entries++; });
+    servedMeals.forEach(m => {
+      const st = studentById.get(m.student_id || m.studentId);
+      const key = st ? `${st.grade} — ${st.turma}` : 'Sem turma no cadastro ativo';
+      if (!groups.has(key)) groups.set(key, { turma: key, students: 0, ids: new Set(), entries: 0, meals: 0 });
+      groups.get(key).meals++;
+    });
+    const detail = presentRows.map(r => {
+      const status = r.meal && (r.meal.meal_status || r.meal.mealStatus);
       const just = justByReg.get(r.student.registration);
-      let situacao;
-      if (absentRef) situacao = 'Ausente no refeitório';
-      else if (r.meal && !isExternalStatus(status)) situacao = 'Almoçou no refeitório';
-      else if (status === 'marmita' || (just && just.motivo === 'marmita')) situacao = 'Marmita';
-      else if (status === 'externa' || (just && just.motivo === 'externa')) situacao = 'Comida externa';
-      else if (just) situacao = `Justificou: ${just.motivo === 'outros' ? (just.notes || 'outros') : just.motivo}`;
-      else situacao = 'Presente — não almoçou';
-
-      const mealTime = r.meal && !absentRef && !isExternalStatus(status) && r.meal.timestamp ? fmtTime(r.meal.timestamp) : '—';
-      const dayPrefix = multiDay ? `${fmtDay(r.entryDate)} ` : '';
-      return `
-        <tr>
-          <td style="${tdBase}">${esc(r.student.registration)}</td>
-          <td style="${tdBase}">${esc(r.student.name)}</td>
-          <td style="${tdBase}">${esc(r.student.grade)} — ${esc(r.student.turma)}</td>
-          <td style="${tdBase} background: ${c.bg}; color: ${c.fg}; font-weight: bold;">${dayPrefix}${fmtTime(r.entryTime)}<br><span style="font-size: 8pt; font-weight: normal;">${c.label}</span></td>
-          <td style="${tdBase}">${multiDay && mealTime !== '—' ? fmtDay(r.entryDate) + ' ' : ''}${mealTime}</td>
-          <td style="${tdBase}">${esc(situacao)}</td>
-        </tr>`;
-    }).join('') + absentStudents.map(s => `
-        <tr>
-          <td style="${tdBase}">${esc(s.registration)}</td>
-          <td style="${tdBase}">${esc(s.name)}</td>
-          <td style="${tdBase}">${esc(s.grade)} — ${esc(s.turma)}</td>
-          <td style="${tdBase} color: #64748b;">Ausente / Sem registro</td>
-          <td style="${tdBase}">—</td>
-          <td style="${tdBase} color: #64748b;">Ausente / Sem registro</td>
-        </tr>`).join('');
-
-    // 5. Painel de KPIs (estilo Power BI)
-    const kpi = (title, value, sub, bg, fg) => `
-      <td style="width: 25%; padding: 6px;">
-        <div style="background: ${bg}; border: 1px solid ${fg}33; border-radius: 10px; padding: 10px 12px;">
-          <p style="margin: 0; font-size: 8.5pt; color: #475569; text-transform: uppercase;">${title}</p>
-          <p style="margin: 2px 0 0; font-size: 20pt; font-weight: bold; color: ${fg};">${value}</p>
-          <p style="margin: 0; font-size: 8.5pt; color: #64748b;">${sub}</p>
-        </div>
-      </td>`;
-
-    const generatedAt = new Date().toLocaleString('pt-BR');
-    const periodText = multiDay ? `${fmtDay(start)} a ${fmtDay(end)}/${end.slice(0, 4)}` : `${fmtDay(start)}/${start.slice(0, 4)}`;
-
-    const html = `
-<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
-<head>
-  <meta charset="utf-8">
-  <title>Relatório Executivo CESD</title>
-  <!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View><w:Zoom>100</w:Zoom></w:WordDocument></xml><![endif]-->
-  <style>
-    @page WordSection1 { size: 21cm 29.7cm; margin: 1.6cm 1.4cm 1.6cm 1.4cm; }
-    div.WordSection1 { page: WordSection1; }
-    body { font-family: Calibri, Arial, sans-serif; color: #0f172a; }
-    h1, h2, h3 { margin: 0; }
-    table { border-collapse: collapse; }
-  </style>
-</head>
-<body>
-<div class="WordSection1">
-
-  <table style="width: 100%; border-bottom: 3px solid #1e3a8a; margin-bottom: 10px;">
-    <tr>
-      <td style="width: 75px; text-align: left; vertical-align: middle; padding-bottom: 8px;">
-        <img src="${logoDataUrl}" width="65" height="65">
-      </td>
-      <td style="text-align: center; vertical-align: middle; padding-bottom: 8px;">
-        <p style="margin: 0; font-size: 10pt; color: #475569; text-transform: uppercase; letter-spacing: 1px;">Governo do Estado de Sergipe • SEDUC</p>
-        <p style="margin: 2px 0; font-size: 15pt; font-weight: bold; color: #1e3a8a;">Centro de Excelência Santos Dumont (CESD)</p>
-        <p style="margin: 0; font-size: 12.5pt; font-weight: bold;">Relatório Executivo de Assiduidade e Alimentação Escolar</p>
-        <p style="margin: 4px 0 0; font-size: 9.5pt; color: #64748b;">Período: <b>${label}</b> (${periodText}) • Gerado em ${generatedAt}</p>
-      </td>
-      <td style="width: 75px; padding-bottom: 8px;"></td>
-    </tr>
-  </table>
-
-  <p style="font-size: 11.5pt; font-weight: bold; color: #1e3a8a; margin: 12px 0 4px;">📊 Visão Geral do Período</p>
-  <table style="width: 100%;">
-    <tr>
-      ${kpi('Alunos Matriculados', totalStudents, 'Ativos no sistema', '#eff6ff', '#1d4ed8')}
-      ${kpi('Presentes no Período', presentCount, `${assiduidade.toFixed(1)}% de assiduidade`, '#ecfeff', '#0e7490')}
-      ${kpi('Almoços Servidos', servedCount, `${adesao.toFixed(1)}% de adesão`, '#f0fdf4', '#15803d')}
-      ${kpi('Comida Externa / Marmitas', externalCount, period === 'today' ? 'Declarados pelos alunos' : 'Registros no período', '#faf5ff', '#7e22ce')}
-    </tr>
-    <tr>
-      ${kpi('Antecipados (&lt; 07:00)', early, 'Chegadas pontuais', '#dcfce7', '#166534')}
-      ${kpi('Tolerância (07:00–07:15)', tolerance, 'Dentro dos 15 min', '#fef9c3', '#854d0e')}
-      ${kpi('Atrasos (&gt; 07:15)', late, 'Após a tolerância', '#fee2e2', '#991b1b')}
-      ${kpi('Ausentes', absentStudents.length, 'Sem registro na portaria', '#f1f5f9', '#475569')}
-    </tr>
-  </table>
-
-  <p style="font-size: 11.5pt; font-weight: bold; color: #1e3a8a; margin: 16px 0 4px;">📋 Relação Nominal por Ordem de Chegada</p>
-  <p style="font-size: 8.5pt; color: #64748b; margin: 0 0 6px;">
-    Legenda (Portaria):
-    <span style="background: #dcfce7; color: #166534; padding: 1px 5px;">Antes das 07:00</span>
-    <span style="background: #fef9c3; color: #854d0e; padding: 1px 5px;">07:00 às 07:15</span>
-    <span style="background: #fee2e2; color: #991b1b; padding: 1px 5px;">A partir de 07:16</span>
-  </p>
-  <table style="width: 100%;">
-    <thead>
-      <tr style="background: #1e3a8a; color: #ffffff;">
-        <th style="border: 1px solid #1e3a8a; padding: 6px; font-size: 9.5pt; text-align: left;">Matrícula</th>
-        <th style="border: 1px solid #1e3a8a; padding: 6px; font-size: 9.5pt; text-align: left;">Nome Completo</th>
-        <th style="border: 1px solid #1e3a8a; padding: 6px; font-size: 9.5pt; text-align: left;">Série / Turma</th>
-        <th style="border: 1px solid #1e3a8a; padding: 6px; font-size: 9.5pt; text-align: left;">Horário (Portaria)</th>
-        <th style="border: 1px solid #1e3a8a; padding: 6px; font-size: 9.5pt; text-align: left;">Horário (Refeitório)</th>
-        <th style="border: 1px solid #1e3a8a; padding: 6px; font-size: 9.5pt; text-align: left;">Situação</th>
-      </tr>
-    </thead>
-    <tbody>
-      ${rowsHtml || `<tr><td colspan="6" style="${tdBase} text-align: center;">Nenhum aluno ativo cadastrado.</td></tr>`}
-    </tbody>
-  </table>
-
-  <p style="font-size: 8pt; color: #94a3b8; margin-top: 14px; text-align: center;">
-    Documento gerado automaticamente pelo Sistema de Refeitório QR — CESD.
-  </p>
-</div>
-</body>
-</html>`;
-
-    const blob = new Blob(['\ufeff', html], { type: 'application/msword;charset=utf-8' });
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = `Relatorio_Executivo_CESD_${slug}_${end}.doc`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+      const situation = isAbsentMealRecord(r.meal) ? 'Ausente no refeitório'
+        : r.meal && !isExternalStatus(status) ? 'Almoçou no refeitório'
+        : status === 'marmita' || just?.motivo === 'marmita' ? 'Marmita'
+        : status === 'externa' || just?.motivo === 'externa' ? 'Comida externa'
+        : just ? `Justificou: ${just.motivo === 'outros' ? just.notes || 'outros' : just.motivo}` : 'Presente — não almoçou';
+      return [r.student.registration, r.student.name, r.student.grade, r.student.turma, r.entryDate,
+        fmtTime(r.entryTime), this._classifyArrival(r.entryTime).label,
+        r.meal && !isAbsentMealRecord(r.meal) && !isExternalStatus(status) && r.meal.timestamp ? fmtTime(r.meal.timestamp) : '—', situation];
+    });
+    absentStudents.forEach(st => detail.push([st.registration, st.name, st.grade, st.turma, '', '—', 'Sem entrada no período', '—', 'Sem entrada no período']));
+    return { period, start, end, label, slug, generatedAt: new Date().toLocaleString('pt-BR'), detail,
+      metrics: [['Alunos ativos', totalStudents], ['Alunos com entrada no período', presentCount],
+        ['Alunos com entrada / ativos (%)', Number(assiduidade.toFixed(1))],
+        ['Entradas registradas', presentRows.length], ['Almoços registrados', servedCount],
+        ['Adesão: almoços / entradas (%)', Number(adesao.toFixed(1))],
+        ['Comida externa / marmitas', externalCount], ['Alunos sem entrada no período', absentStudents.length],
+        ['Chegadas antes das 07:00', early], ['Chegadas na tolerância', tolerance], ['Chegadas após a tolerância', late]],
+      groups: [...groups.values()].sort((a,b) => a.turma.localeCompare(b.turma, 'pt-BR')).map(g =>
+        [g.turma, g.students, g.ids.size, g.entries, g.meals, g.entries ? Number((g.meals / g.entries * 100).toFixed(1)) : 0]),
+      note: 'Alunos são contados uma vez no período; entradas e almoços podem se repetir em dias diferentes. Sem entrada significa nenhuma entrada no período. ' +
+        (period === 'today' ? 'Justificativas consultadas para hoje.' : 'Justificativas disponíveis somente na consulta diária; comida externa/marmitas considera apenas os registros de refeições neste período.') };
   }
+
+  executiveHTML(r) {
+    const esc = v => this._esc(v);
+    return `<h2>CESD · Resumo da Diretoria</h2><p>${esc(r.label)} · ${esc(r.start)} a ${esc(r.end)} · Gerado em ${esc(r.generatedAt)}</p>
+      <div class="executive-kpis">${r.metrics.map(([name,value]) => `<div><span>${esc(name)}</span><strong>${esc(value)}</strong></div>`).join('')}</div>
+      <h3>Resumo por turma</h3><table><thead><tr>${['Turma','Ativos','Alunos com entrada','Entradas','Almoços','Adesão (%)'].map(t=>`<th>${t}</th>`).join('')}</tr></thead>
+      <tbody>${r.groups.map(row=>`<tr>${row.map(v=>`<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>
+      <p class="executive-note">${esc(r.note)}</p><p class="executive-note">Relação nominal completa disponível no Excel. Dados conforme consulta; uma fonte local pode estar incompleta.</p>`;
+  }
+
+  async showExecutiveReport() {
+    if (!window.authManager?.isAdmin()) return;
+    const panel = document.getElementById('executive-report');
+    this.executiveReport = null;
+    panel.hidden = false;
+    panel.textContent = 'Carregando resumo do período…';
+    try {
+      const report = await this.collectExecutiveReport();
+      if (report.period !== this.currentPeriod) { panel.textContent = 'O período mudou. Gere o resumo novamente.'; return; }
+      this.executiveReport = report;
+      panel.innerHTML = this.executiveHTML(report);
+    } catch (error) { this.executiveReport = null; panel.textContent = 'Não foi possível gerar o resumo. Tente novamente.'; }
+  }
+
+  async exportExecutivePDF() {
+    if (!window.authManager?.isAdmin()) return;
+    const r = this.executiveReport;
+    if (!r || r.period !== this.currentPeriod) { await this.showExecutiveReport(); return; }
+    const popup = window.open('', '_blank');
+    if (!popup) { alert('Permita abrir a janela de impressão para salvar o PDF.'); return; }
+    popup.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Resumo CESD</title><style>
+      @page{size:A4;margin:10mm}body{font:11px Arial;color:#15243a;margin:0}h2{color:#1e3a8a}table{width:100%;border-collapse:collapse}td,th{padding:4px;border-bottom:1px solid #ccd5df;text-align:left}th{background:#e9eff7}.executive-kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}.executive-kpis div{padding:7px;background:#eef3f9}.executive-kpis strong{display:block;font-size:20px}.executive-note{font-size:9px}button{margin:12px}@media print{button{display:none}}
+      </style></head><body><button onclick="window.print()">Imprimir / Salvar como PDF</button><main>${this.executiveHTML(r)}</main></body></html>`);
+    popup.document.close();
+    popup.requestAnimationFrame(() => {
+      const main = popup.document.querySelector('main');
+      const available = 277 * 96 / 25.4;
+      if (main.scrollHeight > available) main.style.zoom = String(available / main.scrollHeight);
+      popup.focus(); popup.print();
+    });
+  }
+
+  async exportExecutiveExcel() {
+    if (!window.authManager?.isAdmin()) return;
+    const r = this.executiveReport;
+    if (!r || r.period !== this.currentPeriod) { await this.showExecutiveReport(); return; }
+    const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
+    const sheets = [
+      ['Resumo', [['CESD — Resumo da Diretoria'],['Período',r.label,r.start,r.end],['Gerado em',r.generatedAt],...r.metrics,['Observações',r.note]]],
+      ['Por turma', [['Turma','Ativos','Alunos com entrada','Entradas','Almoços','Adesão (%)'],...r.groups]],
+      ['Detalhamento', [['Matrícula','Nome','Série','Turma','Data da entrada','Horário da entrada','Pontualidade','Horário do almoço','Situação'],...r.detail]]
+    ];
+    const xml = '<?xml version="1.0" encoding="UTF-8"?><?mso-application progid="Excel.Sheet"?>' +
+      '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">' +
+      sheets.map(([name, rows]) => `<Worksheet ss:Name="${name}"><Table>${rows.map(row=>`<Row>${row.map(v=>`<Cell><Data ss:Type="${typeof v === 'number' ? 'Number' : 'String'}">${esc(v)}</Data></Cell>`).join('')}</Row>`).join('')}</Table></Worksheet>`).join('') + '</Workbook>';
+    const url = URL.createObjectURL(new Blob([xml], {type:'application/xml;charset=utf-8'}));
+    const link = document.createElement('a'); link.href = url; link.download = `Resumo_CESD_${r.slug}_${r.end}.xml`; link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),2000);
+  }
+
 }
 
 const dashboardController = new DashboardController();
